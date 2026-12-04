@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpStream};
 use crate::auth;
 use crate::config::Config;
 use crate::relay;
-use crate::target::{connect_target, Target};
+use crate::target::{Target, connect_target};
 
 const MAX_HEAD: usize = 16 * 1024;
 const DEFAULT_HTTP_PORT: u16 = 80;
@@ -259,10 +259,7 @@ mod tests {
     fn absolute_uri_without_path_gets_root() {
         assert_eq!(
             parse_absolute_uri("http://127.0.0.1:8080"),
-            Some((
-                Target::Addr("127.0.0.1:8080".parse().unwrap()),
-                "/".into()
-            ))
+            Some((Target::Addr("127.0.0.1:8080".parse().unwrap()), "/".into()))
         );
     }
 }

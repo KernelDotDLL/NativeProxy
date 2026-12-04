@@ -15,7 +15,11 @@ pub fn connect_socks5(
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
 
-    let methods: &[u8] = if auth.is_some() { &[5, 1, 2] } else { &[5, 1, 0] };
+    let methods: &[u8] = if auth.is_some() {
+        &[5, 1, 2]
+    } else {
+        &[5, 1, 0]
+    };
     stream.write_all(methods)?;
 
     let mut choice = [0u8; 2];

@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use crate::auth::ct_eq;
 use crate::config::{Config, Credentials};
 use crate::relay;
-use crate::target::{connect_target, Target};
+use crate::target::{Target, connect_target};
 
 const SOCKS_VERSION: u8 = 0x05;
 const METHOD_NO_AUTH: u8 = 0x00;
@@ -28,7 +28,10 @@ pub fn handle(mut client: TcpStream, cfg: &Config) -> io::Result<()> {
     let mut greeting = [0u8; 2];
     client.read_exact(&mut greeting)?;
     if greeting[0] != SOCKS_VERSION {
-        return Err(protocol_error(format!("bad SOCKS version {:#x}", greeting[0])));
+        return Err(protocol_error(format!(
+            "bad SOCKS version {:#x}",
+            greeting[0]
+        )));
     }
 
     let mut methods = vec![0u8; greeting[1] as usize];

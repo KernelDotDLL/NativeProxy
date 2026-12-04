@@ -1,0 +1,226 @@
+name: Release
+
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Compute tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          VERSION="$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
+          if [ -z "$VERSION" ]; then
+            echo "cannot read package version from Cargo.toml" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}-${SHA:0:12}"
+          {
+            echo "sha=$SHA"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "release $TAG for $SHA"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux x86_64, glibc
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          # Linux x86_64, static musl
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          # Linux ARM64, glibc (cross-compiled)
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+          # Windows x86_64, MinGW (matches the Makefile cross target)
+          - target: x86_64-pc-windows-gnu
+            os: ubuntu-latest
+          # Windows x86_64, MSVC (native)
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          # macOS Intel (cross-compiled on the arm64 runner)
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          # macOS Apple Silicon
+          - target: aarch64-apple-darwin
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install MinGW
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      - name: Install ARM64 cross compiler
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Use the MinGW linker
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc" >> "$GITHUB_ENV"
+
+      - name: Use the ARM64 linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          EXE=""
+          case "$TARGET" in
+            *windows*) EXE=".exe" ;;
+          esac
+          BIN="target/$TARGET/release/NativeRoxy$EXE"
+          test -f "$BIN"
+          mkdir -p out
+
+          PY=python3
+          command -v python3 >/dev/null 2>&1 || PY=python
+          "$PY" - "$BIN" "$TAG" "$TARGET" <<'PY'
+          import os
+          import sys
+          import tarfile
+          import zipfile
+
+          binary, tag, target = sys.argv[1:4]
+          base = f"NativeRoxy-{tag}-{target}"
+          os.makedirs("out", exist_ok=True)
+
+          if "windows" in target:
+              with zipfile.ZipFile(f"out/{base}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+                  archive.write(binary, arcname=os.path.basename(binary))
+                  archive.write("README.md")
+          else:
+              with tarfile.open(f"out/{base}.tar.gz", "w:gz") as archive:
+                  archive.add(binary, arcname="NativeRoxy")
+                  archive.add("README.md")
+          PY
+
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NativeRoxy-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Add checksums
+        run: |
+          cd release
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Automated snapshot of commit \`${SHA:0:12}\`."
+            echo
+            git log -1 --pretty=format:'%s' "$SHA"
+            echo
+            echo
+            echo "### Assets"
+            echo "Download the archive for your platform. Linux and macOS binaries are executable after extraction; run \`chmod +x NativeRoxy\` if the archive did not preserve the mode."
+          } > notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --title "NativeRoxy $TAG" --notes-file notes.md --prerelease
+          else
+            gh release create "$TAG" release/* \
+              --target "$SHA" \
+              --title "NativeRoxy $TAG" \
+              --notes-file notes.md \
+              --prerelease \
+            || gh release create "$TAG" release/* \
+              --title "NativeRoxy $TAG" \
+              --notes-file notes.md \
+              --prerelease
+          fi

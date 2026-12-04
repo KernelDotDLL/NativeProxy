@@ -1,7 +1,6 @@
 use crate::config::Credentials;
 
-const ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn base64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -48,13 +47,14 @@ pub fn check_basic(header: &str, creds: &Credentials) -> bool {
     let Some((scheme, value)) = header.split_once(' ') else {
         return false;
     };
-    scheme.eq_ignore_ascii_case("basic") && ct_eq(value.trim().as_bytes(), expected_basic(creds).as_bytes())
+    scheme.eq_ignore_ascii_case("basic")
+        && ct_eq(value.trim().as_bytes(), expected_basic(creds).as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::config::Credentials;
     use super::*;
+    use crate::config::Credentials;
 
     #[test]
     fn base64_vectors() {

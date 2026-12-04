@@ -30,7 +30,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            listen: "127.0.0.1:25567".parse().expect("valid default listen address"),
+            listen: "127.0.0.1:25567"
+                .parse()
+                .expect("valid default listen address"),
             handshake_timeout: Duration::from_secs(10),
             connect_timeout: Duration::from_secs(10),
             max_connections: 512,

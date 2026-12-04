@@ -33,7 +33,10 @@ pub fn connect_target(target: &Target, cfg: &Config) -> io::Result<TcpStream> {
                 .map_err(|e| io::Error::new(ErrorKind::NotFound, e))?
                 .collect();
             if addrs.is_empty() {
-                return Err(io::Error::new(ErrorKind::NotFound, "domain resolved to nothing"));
+                return Err(io::Error::new(
+                    ErrorKind::NotFound,
+                    "domain resolved to nothing",
+                ));
             }
             connect_first(&addrs, cfg.connect_timeout)
         }

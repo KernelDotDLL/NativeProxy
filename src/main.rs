@@ -91,7 +91,7 @@ fn run(listener: TcpListener, cfg: Config) -> io::Result<()> {
                 });
             }
             Err(e)
-            if matches!(
+                if matches!(
                     e.kind(),
                     ErrorKind::ConnectionAborted | ErrorKind::Interrupted
                 ) => {}
@@ -263,7 +263,10 @@ mod tests {
         let echo = echo_server();
         let proxy = spawn_proxy(Config::default());
         let mut s = TcpStream::connect(proxy).unwrap();
-        let head = format!("CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: x\r\n\r\n", echo.port());
+        let head = format!(
+            "CONNECT 127.0.0.1:{} HTTP/1.1\r\nHost: x\r\n\r\n",
+            echo.port()
+        );
         s.write_all(head.as_bytes()).unwrap();
         let response = read_to(&mut s, b"\r\n\r\n");
         assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200"));
