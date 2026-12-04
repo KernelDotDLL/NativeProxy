@@ -61,9 +61,12 @@ fn main() {
 }
 
 fn run(listener: TcpListener, cfg: Config) -> io::Result<()> {
+    let local = listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| cfg.listen.to_string());
     println!(
-        "NativeRoxy listening on {} (http {}, auth {}, upstream {}, max {})",
-        cfg.listen,
+        "NativeRoxy listening on {local} (http {}, auth {}, upstream {}, max {})",
         cfg.http,
         cfg.auth.is_some(),
         cfg.upstream.is_some(),
@@ -231,6 +234,15 @@ mod tests {
         let mut reply = [0u8; 10];
         s.read_exact(&mut reply).unwrap();
         assert_eq!(reply[1], 0x07);
+
+        // The request carried an address. If the server closes without
+        // consuming it, Windows resets the connection instead of sending FIN.
+        let mut closed = [0u8; 1];
+        assert_eq!(
+            s.read(&mut closed).unwrap(),
+            0,
+            "the proxy should close cleanly after refusing the command"
+        );
     }
 
     #[test]

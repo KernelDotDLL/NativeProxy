@@ -62,6 +62,10 @@ pub fn handle(mut client: TcpStream, cfg: &Config) -> io::Result<()> {
     let (cmd, atyp) = (req[1], req[3]);
     if cmd != CMD_CONNECT {
         send_reply(&mut client, REP_CMD_NOT_SUPPORTED, None)?;
+        // The request still carries a destination address. Consume it before
+        // closing: a socket closed with unread data resets the connection, and
+        // the reset can discard a reply the client has not read yet.
+        let _ = skip_address(&mut client, atyp);
         return Ok(());
     }
 
@@ -138,6 +142,31 @@ fn read_credential_field(stream: &mut TcpStream) -> io::Result<Option<Vec<u8>>> 
     let mut value = vec![0u8; len[0] as usize];
     stream.read_exact(&mut value)?;
     Ok(Some(value))
+}
+
+/// Consume a destination address without resolving it.
+///
+/// Used when the command is refused: the client already sent the address, and
+/// leaving it unread makes `close()` reset the connection instead of sending FIN.
+fn skip_address<R: Read>(reader: &mut R, atyp: u8) -> io::Result<()> {
+    let bytes = match atyp {
+        ATYP_IPV4 => 4 + 2,
+        ATYP_IPV6 => 16 + 2,
+        ATYP_DOMAIN => {
+            let mut len = [0u8; 1];
+            reader.read_exact(&mut len)?;
+            len[0] as usize + 2
+        }
+        _ => {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                format!("unsupported ATYP {atyp:#x}"),
+            ));
+        }
+    };
+    let mut rest = vec![0u8; bytes];
+    reader.read_exact(&mut rest)?;
+    Ok(())
 }
 
 fn parse_target<R: Read>(reader: &mut R, atyp: u8) -> io::Result<Target> {
@@ -274,6 +303,17 @@ mod tests {
             parse_target(&mut r, 0x09).unwrap_err().kind(),
             ErrorKind::Unsupported
         );
+    }
+
+    #[test]
+    fn skip_address_consumes_a_domain_name() {
+        let mut bytes = vec![11];
+        bytes.extend_from_slice(b"example.com");
+        bytes.extend_from_slice(&[0x1F, 0x90]);
+        let total = bytes.len();
+        let mut r = Cursor::new(bytes);
+        skip_address(&mut r, ATYP_DOMAIN).unwrap();
+        assert_eq!(r.position() as usize, total);
     }
 
     #[test]
